@@ -45,6 +45,7 @@ import { action } from "@ember/object";
 import didInsert from "@ember/render-modifiers/modifiers/did-insert";
 import didUpdate from "@ember/render-modifiers/modifiers/did-update";
 import willDestroy from "@ember/render-modifiers/modifiers/will-destroy";
+import { schedule } from "@ember/runloop";
 import { service } from "@ember/service";
 import { trustHTML } from "@ember/template";
 import ComboBox from "discourse/select-kit/components/combo-box";
@@ -64,6 +65,10 @@ import DiscourseMapsMap from "./discourse-maps-map.gjs";
 
 // How many topics to show at a time in the list (scroll loading).
 const PAGE_SIZE = 10;
+
+// Starts loading the next topics this far before the end of the list, so
+// the list grows before the user reaches the bottom.
+const LOAD_MORE_MARGIN = "0px 0px 300px 0px";
 
 // historyStore key for how many topics of the list were loaded: going
 // back to the page reloads as many, otherwise the page would be too short
@@ -172,14 +177,18 @@ export default class MapPage extends Component {
     }
   };
 
-  // Observes the sentinel at the bottom of the list: when it enters the
-  // viewport, it loads the next group of topics (like infinite scroll).
+  // Observes the sentinel at the bottom of the list: when it gets within
+  // LOAD_MORE_MARGIN of the viewport, it loads the next group of topics.
   setupObserver = (element) => {
-    this.observer = new IntersectionObserver((entries) => {
-      if (entries[0]?.isIntersecting) {
-        this.loadMore();
-      }
-    });
+    this.observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          this.loadMore();
+          schedule("afterRender", () => this.#reobserve(element));
+        }
+      },
+      { rootMargin: LOAD_MORE_MARGIN }
+    );
     this.observer.observe(element);
   };
 
@@ -607,6 +616,16 @@ export default class MapPage extends Component {
     }
 
     return null;
+  }
+
+  // The observer only reports changes: if the sentinel is still near the
+  // viewport after loading (short page, tall screen), observing it again
+  // reports it at once and loads the next group without scrolling.
+  #reobserve(element) {
+    if (this.observer && element.isConnected) {
+      this.observer.unobserve(element);
+      this.observer.observe(element);
+    }
   }
 
   #filterClass(name, active) {

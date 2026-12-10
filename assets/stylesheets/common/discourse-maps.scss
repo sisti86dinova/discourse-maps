@@ -615,6 +615,9 @@
   &__sentinel {
     grid-column: 1 / -1;
     height: 1px;
+    // As a scroll anchor it would make the browser follow it down as new
+    // topics are added, dragging the page to the bottom.
+    overflow-anchor: none;
   }
 }
 
