@@ -52,6 +52,12 @@ const CLUSTER_SIZE = 32;
 // identical.
 const SPIDERFY_RADIUS = 45;
 const SPIDERFY_RING_CAPACITY = 8;
+// Positions closer than this on screen (in pixels) are merged into a
+// numbered cluster that zooms in on click. From CLUSTER_MAX_ZOOM on (street
+// level) every position gets its own pin, otherwise nearby but distinct
+// positions could never be told apart.
+const CLUSTER_RADIUS = 60;
+const CLUSTER_MAX_ZOOM = 17;
 
 // ---------------------------------------------------------------------------
 //  Colored "pin" marker (SVG), used both by Leaflet (as a divIcon) and by
@@ -101,6 +107,34 @@ function groupMarkersByPosition(points) {
     groups.get(key).push(m);
   });
   return [...groups.values()];
+}
+
+// Merges the position groups within CLUSTER_RADIUS pixels of each other at
+// the given zoom. toPixel(point, zoom) returns world pixel coordinates, so
+// the result only changes with the zoom, not with panning.
+function clusterGroupsByDistance(groups, zoom, toPixel) {
+  if (zoom >= CLUSTER_MAX_ZOOM) {
+    return groups.map((group) => [group]);
+  }
+  const clusters = [];
+  groups.forEach((group) => {
+    const p = toPixel(group[0], zoom);
+    const near = clusters.find(
+      (c) => Math.hypot(c.x - p.x, c.y - p.y) <= CLUSTER_RADIUS
+    );
+    if (near) {
+      near.groups.push(group);
+    } else {
+      clusters.push({ x: p.x, y: p.y, groups: [group] });
+    }
+  });
+  return clusters.map((c) => c.groups);
+}
+
+function averagePosition(points) {
+  const lat = points.reduce((sum, m) => sum + m.lat, 0) / points.length;
+  const lng = points.reduce((sum, m) => sum + m.lng, 0) / points.length;
+  return { lat, lng };
 }
 
 // ---------------------------------------------------------------------------
@@ -414,6 +448,20 @@ async function createLeafletMap(element, { markers, interactive, apiKey, cluster
 
   const points = normalizeMarkers(markers);
   const latLngs = points.map((m) => [m.lat, m.lng]);
+  const positionGroups = groupMarkersByPosition(points);
+
+  // Everything drawn for the current zoom: cleared and redrawn when the
+  // zoom changes and the clusters with it.
+  const layer = L.layerGroup().addTo(map);
+
+  function clusterIcon(count) {
+    return L.divIcon({
+      className: "discourse-maps-cluster",
+      html: clusterSvg(count, clusterColor),
+      iconSize: [CLUSTER_SIZE, CLUSTER_SIZE],
+      iconAnchor: [CLUSTER_SIZE / 2, CLUSTER_SIZE / 2],
+    });
+  }
 
   function addLeafletMarker(m) {
     const icon = L.divIcon({
@@ -424,7 +472,7 @@ async function createLeafletMap(element, { markers, interactive, apiKey, cluster
       popupAnchor: [0, -MARKER_HEIGHT + 6],
     });
 
-    const marker = L.marker([m.lat, m.lng], { icon }).addTo(map);
+    const marker = L.marker([m.lat, m.lng], { icon }).addTo(layer);
     const content = popupContent(m);
     if (content) {
       marker.bindPopup(content);
@@ -440,20 +488,14 @@ async function createLeafletMap(element, { markers, interactive, apiKey, cluster
   // markers. On click it "opens", showing the individual pins arranged
   // radially around the point, so the user can pick the one they want
   // even when the original coordinates coincide exactly.
-  const openClusters = [];
+  let openClusters = [];
 
   function addLeafletCluster(group) {
     const center = L.latLng(group[0].lat, group[0].lng);
-    const clusterIcon = L.divIcon({
-      className: "discourse-maps-cluster",
-      html: clusterSvg(group.length, clusterColor),
-      iconSize: [CLUSTER_SIZE, CLUSTER_SIZE],
-      iconAnchor: [CLUSTER_SIZE / 2, CLUSTER_SIZE / 2],
-    });
     const clusterMarker = L.marker(center, {
-      icon: clusterIcon,
+      icon: clusterIcon(group.length),
       zIndexOffset: 1000,
-    }).addTo(map);
+    }).addTo(layer);
 
     let spiderMarkers = [];
     let spiderLegs = [];
@@ -463,8 +505,8 @@ async function createLeafletMap(element, { markers, interactive, apiKey, cluster
       if (!open) {
         return;
       }
-      spiderMarkers.forEach((mk) => map.removeLayer(mk));
-      spiderLegs.forEach((leg) => map.removeLayer(leg));
+      spiderMarkers.forEach((mk) => layer.removeLayer(mk));
+      spiderLegs.forEach((leg) => layer.removeLayer(leg));
       spiderMarkers = [];
       spiderLegs = [];
       open = false;
@@ -484,7 +526,7 @@ async function createLeafletMap(element, { markers, interactive, apiKey, cluster
             weight: 1,
             dashArray: "3,4",
             interactive: false,
-          }).addTo(map)
+          }).addTo(layer)
         );
       });
       clusterMarker.setOpacity(0.6);
@@ -501,24 +543,54 @@ async function createLeafletMap(element, { markers, interactive, apiKey, cluster
       }
     });
 
-    // Different screen coordinates after a zoom/pan: we collapse to
-    // avoid pins placed at points no longer consistent with the cluster.
-    map.on("zoomstart movestart", collapse);
-
     const api = { collapse };
     openClusters.push(api);
   }
 
-  groupMarkersByPosition(points).forEach((group) => {
-    if (group.length > 1) {
-      addLeafletCluster(group);
-    } else {
-      addLeafletMarker(group[0]);
-    }
-  });
+  // Cluster of nearby positions: on click, zooms in until they split up.
+  function addLeafletZoomCluster(members) {
+    const marker = L.marker(averagePosition(members), {
+      icon: clusterIcon(members.length),
+      zIndexOffset: 1000,
+    }).addTo(layer);
+    marker.on("click", (e) => {
+      L.DomEvent.stopPropagation(e);
+      map.fitBounds(
+        members.map((m) => [m.lat, m.lng]),
+        { padding: [40, 40] }
+      );
+    });
+  }
 
+  let renderedZoom = null;
+
+  function render() {
+    const zoom = map.getZoom();
+    if (zoom === renderedZoom) {
+      return;
+    }
+    renderedZoom = zoom;
+    layer.clearLayers();
+    openClusters = [];
+    clusterGroupsByDistance(positionGroups, zoom, (m, z) =>
+      map.project([m.lat, m.lng], z)
+    ).forEach((groups) => {
+      if (groups.length > 1) {
+        addLeafletZoomCluster(groups.flat());
+      } else if (groups[0].length > 1) {
+        addLeafletCluster(groups[0]);
+      } else {
+        addLeafletMarker(groups[0][0]);
+      }
+    });
+  }
+
+  // Different screen coordinates after a zoom/pan: we collapse to avoid
+  // pins placed at points no longer consistent with the cluster.
+  map.on("zoomstart movestart", () => openClusters.forEach((c) => c.collapse()));
   // Click on an empty point of the map: closes any open clusters.
   map.on("click", () => openClusters.forEach((c) => c.collapse()));
+  map.on("zoomend", render);
 
   if (latLngs.length === 1) {
     map.setView(latLngs[0], SINGLE_MARKER_ZOOM);
@@ -527,6 +599,7 @@ async function createLeafletMap(element, { markers, interactive, apiKey, cluster
   } else {
     map.setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], DEFAULT_ZOOM);
   }
+  render();
 
   // Leaflet sometimes miscalculates the size if the container was
   // hidden: we force a recalculation as soon as possible.
@@ -569,6 +642,19 @@ async function createGoogleMap(
   const points = normalizeMarkers(markers);
   const bounds = new google.maps.LatLngBounds();
   points.forEach((m) => bounds.extend({ lat: m.lat, lng: m.lng }));
+  const positionGroups = groupMarkersByPosition(points);
+
+  // Everything drawn for the current zoom: removed and redrawn when the
+  // zoom changes and the clusters with it.
+  let drawn = [];
+
+  function clusterIcon(count) {
+    return {
+      url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(clusterSvg(count, clusterColor))}`,
+      scaledSize: new google.maps.Size(CLUSTER_SIZE, CLUSTER_SIZE),
+      anchor: new google.maps.Point(CLUSTER_SIZE / 2, CLUSTER_SIZE / 2),
+    };
+  }
 
   const projectionPromise = getGoogleProjection(google, map);
 
@@ -584,6 +670,7 @@ async function createGoogleMap(
       anchor: new google.maps.Point(MARKER_WIDTH / 2, MARKER_HEIGHT),
     };
     const marker = new google.maps.Marker({ position, map, icon });
+    drawn.push(marker);
 
     const content = popupContent(m);
     if (content) {
@@ -601,21 +688,17 @@ async function createGoogleMap(
   // markers. On click it "opens", showing the individual pins arranged
   // radially around the point (clicks on Google's markers don't
   // propagate to the map, so stopPropagation isn't needed like in Leaflet).
-  const openClusters = [];
+  let openClusters = [];
 
   function addGoogleCluster(group) {
     const center = { lat: group[0].lat, lng: group[0].lng };
-    const clusterIcon = {
-      url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(clusterSvg(group.length, clusterColor))}`,
-      scaledSize: new google.maps.Size(CLUSTER_SIZE, CLUSTER_SIZE),
-      anchor: new google.maps.Point(CLUSTER_SIZE / 2, CLUSTER_SIZE / 2),
-    };
     const clusterMarker = new google.maps.Marker({
       position: center,
       map,
-      icon: clusterIcon,
+      icon: clusterIcon(group.length),
       zIndex: 1000,
     });
+    drawn.push(clusterMarker);
 
     let spiderMarkers = [];
     let spiderLegs = [];
@@ -645,16 +728,16 @@ async function createGoogleMap(
         );
         const latlng = projection.fromDivPixelToLatLng(point);
         spiderMarkers.push(addGoogleMarker({ ...m, lat: latlng.lat(), lng: latlng.lng() }));
-        spiderLegs.push(
-          new google.maps.Polyline({
-            path: [centerLatLng, latlng],
-            strokeColor: "#999999",
-            strokeOpacity: 0.8,
-            strokeWeight: 1,
-            clickable: false,
-            map,
-          })
-        );
+        const leg = new google.maps.Polyline({
+          path: [centerLatLng, latlng],
+          strokeColor: "#999999",
+          strokeOpacity: 0.8,
+          strokeWeight: 1,
+          clickable: false,
+          map,
+        });
+        spiderLegs.push(leg);
+        drawn.push(leg);
       });
       clusterMarker.setOpacity(0.6);
       open = true;
@@ -669,25 +752,63 @@ async function createGoogleMap(
       }
     });
 
-    // Different screen coordinates after a zoom: we collapse to avoid
-    // pins placed at points no longer consistent with the cluster.
-    map.addListener("zoom_changed", collapse);
-    map.addListener("dragstart", collapse);
-
     const api = { collapse };
     openClusters.push(api);
   }
 
-  groupMarkersByPosition(points).forEach((group) => {
-    if (group.length > 1) {
-      addGoogleCluster(group);
-    } else {
-      addGoogleMarker(group[0]);
-    }
-  });
+  // Cluster of nearby positions: on click, zooms in until they split up.
+  function addGoogleZoomCluster(members) {
+    const marker = new google.maps.Marker({
+      position: averagePosition(members),
+      map,
+      icon: clusterIcon(members.length),
+      zIndex: 1000,
+    });
+    drawn.push(marker);
+    marker.addListener("click", () => {
+      const memberBounds = new google.maps.LatLngBounds();
+      members.forEach((m) => memberBounds.extend({ lat: m.lat, lng: m.lng }));
+      map.fitBounds(memberBounds, 40);
+    });
+  }
 
+  let renderedZoom = null;
+
+  function render() {
+    const zoom = map.getZoom();
+    const projection = map.getProjection();
+    if (!projection || zoom === renderedZoom) {
+      return;
+    }
+    renderedZoom = zoom;
+    drawn.forEach((item) => item.setMap(null));
+    drawn = [];
+    openClusters = [];
+    activeInfoWindow?.close();
+    // World coordinates are pixels at zoom 0: each zoom level doubles them.
+    const toPixel = (m, z) => {
+      const world = projection.fromLatLngToPoint(new google.maps.LatLng(m.lat, m.lng));
+      return { x: world.x * 2 ** z, y: world.y * 2 ** z };
+    };
+    clusterGroupsByDistance(positionGroups, zoom, toPixel).forEach((groups) => {
+      if (groups.length > 1) {
+        addGoogleZoomCluster(groups.flat());
+      } else if (groups[0].length > 1) {
+        addGoogleCluster(groups[0]);
+      } else {
+        addGoogleMarker(groups[0][0]);
+      }
+    });
+  }
+
+  // Different screen coordinates after a zoom: we collapse to avoid
+  // pins placed at points no longer consistent with the cluster.
+  const collapseAll = () => openClusters.forEach((c) => c.collapse());
+  map.addListener("zoom_changed", collapseAll);
+  map.addListener("dragstart", collapseAll);
   // Click on an empty point of the map: closes any open clusters.
-  map.addListener("click", () => openClusters.forEach((c) => c.collapse()));
+  map.addListener("click", collapseAll);
+  map.addListener("idle", render);
 
   if (points.length === 1) {
     map.setCenter(bounds.getCenter());

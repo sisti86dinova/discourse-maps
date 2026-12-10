@@ -66,8 +66,8 @@ plugins:
     min: 1
     max: 1000
 
-  # Background color of the "cluster" pin (the numbered circle that indicates
-  # multiple overlapping topics at the same point on the map).
+  # Background color of the "cluster" pin (the numbered circle that groups
+  # topics at the same point, or close together at the current zoom).
   discourse_maps_cluster_color:
     client: true
     type: color

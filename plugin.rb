@@ -12,7 +12,7 @@
 
 # name: discourse-maps
 # about: Associate geographic information in topics and display on an interactive map.
-# version: 2.1.1
+# version: 2.2.0
 # authors: Stefano Sisti
 # url: https://github.com/sisti86dinova/discourse-maps
 # required_version: 2.7.0
