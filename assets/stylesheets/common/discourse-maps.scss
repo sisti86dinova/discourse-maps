@@ -18,7 +18,7 @@
   border-radius: 8px;
   overflow: hidden;
   z-index: 50;
-  
+
   .leaflet-control-attribution.leaflet-control {
     display: none !important;
   }
@@ -465,7 +465,7 @@
     width: 100%;
     aspect-ratio: 16 / 9;
     border-radius: 8px;
-    
+
     &:has(.thumbnail-placeholder) {
       border: 1px solid var(--primary-low);
     }
@@ -519,7 +519,7 @@
     font-weight: 700;
     line-height: 1;
     color: var(--primary-low-mid);
-    
+
     .d-icon {
       color: var(--primary-low-mid);
     }
@@ -580,7 +580,7 @@
 
     .discourse-tags {
       margin: 0;
-      row-gap: .25em;
+      row-gap: 0;
       column-gap: .25em;
       li {
         position: relative;
@@ -589,13 +589,13 @@
           content: ',';
           position: relative;
         }
-        
+
         &:last-child {
           &:after {
             display: none;
           }
         }
-        
+
         *, &:after {
           color: var(--tag-text-color);
           font-size: 14px;
