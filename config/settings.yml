@@ -33,13 +33,7 @@ plugins:
     list_type: compact
     default: ""
     allow_any: false
-    choices:
-      - "latest"
-      - "new"
-      - "unread"
-      - "top"
-      - "hot"
-      - "suggested"
+    enum: "DiscourseMaps::HideFromListsSetting"
 
   # Whether the lists above are also filtered when scoped to a category
   # (/c/...) or to a tag (/tag/...). Off by default: those pages keep
@@ -89,9 +83,7 @@ plugins:
     type: enum
     default: "today"
     client: true
-    choices:
-      - "today"
-      - "upcoming"
+    enum: "DiscourseMaps::DefaultDateFilterSetting"
 
   # --------------------------------------------------------------------------
   #  Map and geocoding provider.

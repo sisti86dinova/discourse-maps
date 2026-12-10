@@ -12,7 +12,7 @@
 
 # name: discourse-maps
 # about: Associate geographic information in topics and display on an interactive map.
-# version: 2.3.0
+# version: 2.3.1
 # authors: Stefano Sisti
 # url: https://github.com/sisti86dinova/discourse-maps
 # required_version: 2.7.0
@@ -22,6 +22,8 @@ enabled_site_setting :discourse_maps_enabled
 
 # Loaded here, not in after_initialize: settings.yml refers to it, and the
 # settings are read before after_initialize runs.
+require_relative "lib/discourse_maps/default_date_filter_setting"
+require_relative "lib/discourse_maps/hide_from_lists_setting"
 require_relative "lib/discourse_maps/list_order_setting"
 
 # Registers the common stylesheet (maps, /mappa page layout, etc.).
