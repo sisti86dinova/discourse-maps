@@ -65,6 +65,12 @@ import DiscourseMapsMap from "./discourse-maps-map.gjs";
 // How many topics to show at a time in the list (scroll loading).
 const PAGE_SIZE = 10;
 
+// historyStore key for how many topics of the list were loaded: going
+// back to the page reloads as many, otherwise the page would be too short
+// for the core to restore the scroll position. Tied to the @topics array
+// it was counted on, which the route restores identical in that case.
+const VISIBLE_COUNT_STORE_KEY = "discourse-maps-visible-count";
+
 // Fallback color for the map pin when the topic has no category (or the
 // category has no color).
 const DEFAULT_MARKER_COLOR = "#0088CC";
@@ -87,8 +93,9 @@ export default class MapPage extends Component {
   @service siteSettings;
   @service currentUser;
   @service composer;
+  @service historyStore;
 
-  @tracked visibleCount = PAGE_SIZE;
+  @tracked visibleCount = this.#storedVisibleCount();
 
   // On mobile the filters are enclosed in a collapsible block, closed by
   // default: they open with the "Filters" button below the title. On
@@ -101,7 +108,7 @@ export default class MapPage extends Component {
   // Run from {{didUpdate}}, outside the render tracking cycle, to avoid
   // Ember's backtracking error.
   resetPaging = () => {
-    this.visibleCount = PAGE_SIZE;
+    this.visibleCount = this.#storedVisibleCount();
   };
 
   toggleFilters = () => {
@@ -158,6 +165,10 @@ export default class MapPage extends Component {
   loadMore = () => {
     if (this.hasMore) {
       this.visibleCount = Math.min(this.visibleCount + PAGE_SIZE, this.rows.length);
+      this.historyStore.set(VISIBLE_COUNT_STORE_KEY, {
+        topics: this.args.topics,
+        count: this.visibleCount,
+      });
     }
   };
 
@@ -524,6 +535,27 @@ export default class MapPage extends Component {
     return this.visibleCount < this.rows.length;
   }
 
+  // Each filter shows it's applied (see .discourse-maps-filters__item--active
+  // in the stylesheet), based on the URL state like hasActiveFilters.
+  get categoryFilterClass() {
+    return this.#filterClass("category", Boolean(this.args.categoryId));
+  }
+
+  get tagsFilterClass() {
+    return this.#filterClass("tags", Boolean(this.args.selectedTags?.length));
+  }
+
+  get countriesFilterClass() {
+    return this.#filterClass("countries", Boolean(this.args.countryCode));
+  }
+
+  get dateFilterClass() {
+    return this.#filterClass(
+      "date",
+      Boolean(this.args.year) || Boolean(this.args.upcoming)
+    );
+  }
+
   // Returns the category (with url and name) given its id (or null).
   category(categoryId) {
     if (!categoryId) {
@@ -577,6 +609,15 @@ export default class MapPage extends Component {
     return null;
   }
 
+  #filterClass(name, active) {
+    return `discourse-maps-filters__${name}${active ? " discourse-maps-filters__item--active" : ""}`;
+  }
+
+  #storedVisibleCount() {
+    const stored = this.historyStore.get(VISIBLE_COUNT_STORE_KEY);
+    return stored?.topics === this.args.topics ? stored.count : PAGE_SIZE;
+  }
+
   <template>
     <div class="discourse-maps-page" {{didUpdate this.resetPaging @topics}}>
       <h1 class="discourse-maps-page__title">{{i18n "discourse_maps.page_title"}}</h1>
@@ -615,7 +656,7 @@ export default class MapPage extends Component {
         <style>{{this.categoryRowIconStyles}}</style>
 
         <ComboBox
-          class="discourse-maps-filters__category"
+          class={{this.categoryFilterClass}}
           @content={{this.availableCategories}}
           @onChange={{this.handleCategoryChange}}
           @options={{hash none="discourse_maps.filters.all_categories"}}
@@ -623,7 +664,7 @@ export default class MapPage extends Component {
         />
 
         <ComboBox
-          class="discourse-maps-filters__tags"
+          class={{this.tagsFilterClass}}
           @content={{this.availableTags}}
           @onChange={{this.handleTagChange}}
           @options={{hash none="discourse_maps.filters.all_tags"}}
@@ -632,7 +673,7 @@ export default class MapPage extends Component {
         />
 
         <ComboBox
-          class="discourse-maps-filters__countries"
+          class={{this.countriesFilterClass}}
           @content={{this.availableCountries}}
           @onChange={{this.handleCountryChange}}
           @options={{hash none="discourse_maps.filters.all_countries"}}
@@ -640,7 +681,7 @@ export default class MapPage extends Component {
         />
 
         <DiscourseMapsDateFilter
-          class="discourse-maps-filters__date"
+          class={{this.dateFilterClass}}
           @availableDays={{this.availableDays}}
           @availableMonths={{this.availableMonths}}
           @availableYears={{this.availableYears}}

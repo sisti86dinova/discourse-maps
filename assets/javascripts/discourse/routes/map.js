@@ -11,7 +11,13 @@ import DiscourseRoute from "discourse/routes/discourse";
 import { i18n } from "discourse-i18n";
 import { MAP_PATH } from "../lib/discourse-maps-paths.js";
 
+// historyStore key for the last /mappa.json response, so going back to
+// the page shows the exact list (and length) that was left, letting the
+// core restore the scroll position on it.
+const MODEL_STORE_KEY = "discourse-maps-model";
+
 export default class MapRoute extends DiscourseRoute {
+  @service historyStore;
   @service router;
   @service siteSettings;
 
@@ -32,7 +38,7 @@ export default class MapRoute extends DiscourseRoute {
   // filter (the "Remove filters" button) while staying on the page.
   dateDefaultApplied = false;
 
-  model(params, transition) {
+  async model(params, transition) {
     // First entry into the page in this visit, with no explicit date
     // filter in the URL: we default-filter the list, to avoid showing
     // all geolocated topics at once (potentially thousands). Which
@@ -44,7 +50,15 @@ export default class MapRoute extends DiscourseRoute {
     if (!this.dateDefaultApplied) {
       this.dateDefaultApplied = true;
 
-      if (!params.year && !params.month && !params.day && !params.upcoming) {
+      // Back/forward buttons: the URL is the state the user left, even
+      // with no date filter (removed on purpose), so it's kept as is.
+      if (
+        !this.historyStore.isPoppedState &&
+        !params.year &&
+        !params.month &&
+        !params.day &&
+        !params.upcoming
+      ) {
         // The redirect targets the same route, only changing the query
         // params: without explicitly aborting the ongoing transition, the
         // router throws an internal TypeError ("Cannot read properties of
@@ -93,7 +107,15 @@ export default class MapRoute extends DiscourseRoute {
       data.upcoming = true;
     }
 
-    return ajax(`${MAP_PATH}.json`, { data });
+    const key = JSON.stringify(data);
+    const stored = this.historyStore.get(MODEL_STORE_KEY);
+    if (this.historyStore.isPoppedState && stored?.key === key) {
+      return stored.model;
+    }
+
+    const model = await ajax(`${MAP_PATH}.json`, { data });
+    this.historyStore.set(MODEL_STORE_KEY, { key, model });
+    return model;
   }
 
   // Filters are tied to the query string, so by nature they're "sticky":
