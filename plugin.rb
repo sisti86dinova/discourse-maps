@@ -12,13 +12,17 @@
 
 # name: discourse-maps
 # about: Associate geographic information in topics and display on an interactive map.
-# version: 2.2.0
+# version: 2.3.0
 # authors: Stefano Sisti
 # url: https://github.com/sisti86dinova/discourse-maps
 # required_version: 2.7.0
 
 # Enables/disables the whole plugin via the admin panel setting.
 enabled_site_setting :discourse_maps_enabled
+
+# Loaded here, not in after_initialize: settings.yml refers to it, and the
+# settings are read before after_initialize runs.
+require_relative "lib/discourse_maps/list_order_setting"
 
 # Registers the common stylesheet (maps, /mappa page layout, etc.).
 register_asset "stylesheets/common/discourse-maps.scss"
@@ -557,8 +561,8 @@ after_initialize do
       days.map { |day| { id: day, name: day.to_s } }
     end
 
-    # Collects the topics to show on the /mappa page, ordered by descending
-    # creation date. Respects the user's permissions (guardian) and
+    # Collects the topics to show on the /mappa page, in the order picked
+    # by discourse_maps_list_order (see order_map_topics). Respects the user's permissions (guardian) and
     # returns only the data needed by the map and the list.
     #
     # Optional filters:
@@ -575,7 +579,49 @@ after_initialize do
     #                     default view on /mappa, "today" or "upcoming",
     #                     is controlled by the discourse_maps_default_date_filter
     #                     site setting (applied client-side, see routes/map.js).
-    #   - limit         : max number of topics returned (most recent first).
+    #   - limit         : max number of topics returned (the first ones in
+    #                     the configured order).
+    # Event dates as "YYYY-MM-DD" text, read straight from the JSON custom
+    # field (sanitize_location always writes that format, and text in that
+    # format sorts like the dates). Topics with no dates get NULL.
+    def self.location_date_sql(key)
+      <<~SQL
+        (SELECT substring(tcf.value from '"#{key}"[[:space:]]*:[[:space:]]*"([0-9]{4}-[0-9]{2}-[0-9]{2})"')
+         FROM topic_custom_fields tcf
+         WHERE tcf.topic_id = topics.id AND tcf.name = '#{LOCATION_FIELD}'
+         LIMIT 1)
+      SQL
+    end
+
+    # Orders the /mappa topics as set by discourse_maps_list_order. Ties,
+    # and topics with no dates, fall back to the most recently created.
+    def self.order_map_topics(scope)
+      start_date = location_date_sql("start_date")
+      end_date = location_date_sql("end_date")
+      today = ActiveRecord::Base.connection.quote(Date.current.to_s)
+
+      orders =
+        case SiteSetting.discourse_maps_list_order
+        when "start_date_asc"
+          ["#{start_date} ASC NULLS LAST"]
+        when "start_date_desc"
+          ["#{start_date} DESC NULLS LAST"]
+        when "upcoming_first"
+          # Ongoing and future events first, the soonest at the top; then
+          # past ones, the most recently ended at the top.
+          [
+            "CASE WHEN #{end_date} >= #{today} THEN #{start_date} END ASC NULLS LAST",
+            "CASE WHEN #{end_date} < #{today} THEN #{end_date} END DESC NULLS LAST",
+          ]
+        when "activity_desc"
+          ["topics.bumped_at DESC"]
+        else
+          []
+        end
+
+      scope.order(Arel.sql((orders + ["topics.created_at DESC", "topics.id DESC"]).join(", ")))
+    end
+
     def self.map_topics(
       guardian,
       category_id: nil,
@@ -605,11 +651,11 @@ after_initialize do
       date_range = date_filter_range(year, month, day, upcoming: upcoming)
       scope = filter_by_date_range(scope, *date_range) if date_range
 
+      # The ids subquery replaces DISTINCT, which PostgreSQL won't combine
+      # with ordering by expressions that aren't selected.
       topics =
-        scope
+        order_map_topics(Topic.where(id: scope.select(:id)))
           .includes(:tags)
-          .distinct
-          .order(created_at: :desc)
           .limit(limit)
           .to_a
 

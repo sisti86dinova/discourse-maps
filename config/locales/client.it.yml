@@ -3,11 +3,17 @@ it:
     discourse_maps:
       title: "Mappa"
       page_title: "Mappa"
+      list_order:
+        created_desc: "Data di creazione del post, dal più recente"
+        start_date_asc: "Data di inizio dell'evento, dalla più vecchia alla più lontana nel futuro"
+        upcoming_first: "Prima gli eventi in corso e futuri (dal più vicino), poi quelli passati (dal più recente)"
+        start_date_desc: "Data di inizio dell'evento, dalla più lontana nel futuro alla più vecchia"
+        activity_desc: "Ultima attività (nuove risposte), dalla più recente"
       list:
         empty: "Nessun topic geolocalizzato al momento."
         empty_today: "Nessun topic geolocalizzato disponibile per la data di oggi."
         empty_upcoming: "Nessun topic geolocalizzato in programma da oggi in poi."
-        truncated: "Sono mostrati solo i %{count} post più recenti. Usa i filtri per restringere i risultati."
+        truncated: "Sono mostrati solo i primi %{count} post. Usa i filtri per restringere i risultati."
       map:
         not_configured: "La mappa non è disponibile: non è configurata nessuna chiave API per il provider della mappa."
       popup:

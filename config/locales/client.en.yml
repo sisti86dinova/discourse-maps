@@ -3,11 +3,17 @@ en:
     discourse_maps:
       title: "Map"
       page_title: "Map"
+      list_order:
+        created_desc: "Topic creation date, newest first"
+        start_date_asc: "Event start date, earliest first"
+        upcoming_first: "Ongoing and upcoming events first (soonest first), then past ones (most recent first)"
+        start_date_desc: "Event start date, latest first"
+        activity_desc: "Latest activity (new replies), most recent first"
       list:
         empty: "No geolocated topics yet."
         empty_today: "No geolocated topics available for today's date."
         empty_upcoming: "No geolocated topics scheduled from today onwards."
-        truncated: "Only the %{count} most recent topics are shown. Use the filters to narrow the results."
+        truncated: "Only the first %{count} topics are shown. Use the filters to narrow the results."
       map:
         not_configured: "The map isn't available: no API key is configured for the map provider."
       popup:
