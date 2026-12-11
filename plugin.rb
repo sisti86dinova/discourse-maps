@@ -12,7 +12,7 @@
 
 # name: discourse-maps
 # about: Associate geographic information in topics and display on an interactive map.
-# version: 2.3.1
+# version: 2.4.0
 # authors: Stefano Sisti
 # url: https://github.com/sisti86dinova/discourse-maps
 # required_version: 2.7.0
@@ -348,6 +348,8 @@ after_initialize do
     # value is missing or not valid JSON).
     def self.parse_location(raw_value)
       return nil if raw_value.blank?
+      # Already decoded when read through topic.custom_fields (json type).
+      return raw_value if raw_value.is_a?(Hash)
 
       data = JSON.parse(raw_value)
       data.is_a?(Hash) ? data : nil
@@ -613,7 +615,7 @@ after_initialize do
           # past ones, the most recently ended at the top.
           [
             "CASE WHEN #{end_date} >= #{today} THEN #{start_date} END ASC NULLS LAST",
-            "CASE WHEN #{end_date} < #{today} THEN #{end_date} END DESC NULLS LAST",
+            "CASE WHEN #{end_date} < #{today} THEN #{end_date} END DESC NULLS LAST"
           ]
         when "activity_desc"
           ["topics.bumped_at DESC"]
@@ -621,7 +623,11 @@ after_initialize do
           []
         end
 
-      scope.order(Arel.sql((orders + ["topics.created_at DESC", "topics.id DESC"]).join(", ")))
+      scope.order(
+        Arel.sql(
+          (orders + ["topics.created_at DESC", "topics.id DESC"]).join(", ")
+        )
+      )
     end
 
     def self.map_topics(
@@ -681,7 +687,12 @@ after_initialize do
           Set.new
         end
 
+      today = Date.current
+
       topics.map do |topic|
+        location = topic.custom_fields[LOCATION_FIELD]
+        period = parse_date_range(location)
+
         {
           id: topic.id,
           title: topic.title,
@@ -689,7 +700,11 @@ after_initialize do
           url: "/t/#{topic.slug}/#{topic.id}",
           category_id: topic.category_id,
           tags: topic.tags.map(&:name) - hidden_tag_names,
-          location: topic.custom_fields[LOCATION_FIELD],
+          location: location,
+          # Same rule and same "today" as the upcoming_first order, so the
+          # list's "past events" heading lands exactly where that order
+          # switches group. nil for topics with no period.
+          past: period && period[1] < today,
           image_url: topic.image_url,
           views: topic.views,
           like_count: topic.like_count,
@@ -1004,7 +1019,9 @@ after_initialize do
                    topics: topics,
                    filters: filters,
                    truncated: truncated,
-                   max_topics: max_topics
+                   max_topics: max_topics,
+                   grouped_by_period:
+                     SiteSetting.discourse_maps_list_order == "upcoming_first"
                  }
         end
       end

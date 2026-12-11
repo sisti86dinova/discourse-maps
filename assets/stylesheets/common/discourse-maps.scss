@@ -605,6 +605,19 @@
     }
   }
 
+  // Opens the ongoing/upcoming and the past groups (upcoming_first order).
+  &__heading {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding-bottom: 0.5em;
+    border-bottom: 1px solid var(--primary-low);
+    font-size: var(--font-up-2);
+
+    &:not(:first-child) {
+      margin-top: 1em;
+    }
+  }
+
   &__empty {
     grid-column: 1 / -1;
     color: var(--primary-medium);

@@ -12,6 +12,15 @@ RSpec.describe "Discourse Maps routes" do
     expect(response.parsed_body).to include("topics", "filters")
   end
 
+  it "asks the list to group by period only with the upcoming_first order" do
+    get "#{DiscourseMaps::MAP_PATH}.json"
+    expect(response.parsed_body["grouped_by_period"]).to eq(false)
+
+    SiteSetting.discourse_maps_list_order = "upcoming_first"
+    get "#{DiscourseMaps::MAP_PATH}.json"
+    expect(response.parsed_body["grouped_by_period"]).to eq(true)
+  end
+
   it "leaves /map free for other plugins" do
     expect(DiscourseMaps::MAP_PATH).not_to eq("/map")
 

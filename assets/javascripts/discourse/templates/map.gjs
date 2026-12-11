@@ -14,6 +14,7 @@ export default <template>
       @countryCode={{@controller.countryCode}}
       @day={{@controller.day}}
       @filters={{@controller.model.filters}}
+      @groupedByPeriod={{@controller.model.grouped_by_period}}
       @maxTopics={{@controller.model.max_topics}}
       @month={{@controller.month}}
       @onChangeCategory={{@controller.updateCategory}}

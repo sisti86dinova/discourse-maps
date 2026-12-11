@@ -35,6 +35,9 @@
 //                       respective period filter level changes.
 //    @onResetDate      - callback() that clears the period filter (used by
 //                       "Remove filters").
+//    @groupedByPeriod  - true when the server orders ongoing/upcoming events
+//                       before past ones: the list then gets a heading for
+//                       each group, but only when both groups are present.
 // ============================================================================
 
 import Component from "@glimmer/component";
@@ -53,6 +56,7 @@ import { escapeExpression } from "discourse/lib/utilities";
 import DButton from "discourse/ui-kit/d-button";
 import dIcon from "discourse/ui-kit/helpers/d-icon";
 import { i18n } from "discourse-i18n";
+import periodHeadings from "../lib/discourse-maps-period-headings.js";
 import formatDateRange, {
   formatDateParts,
 } from "../lib/discourse-maps-date-range.js";
@@ -501,7 +505,7 @@ export default class MapPage extends Component {
   // Rows for the list below the map: category/tags as links, statistics
   // (views, likes, comments, activity) like in the native topic list.
   get rows() {
-    return this.locatedTopics.map((topic) => {
+    const rows = this.locatedTopics.map((topic) => {
       const category = this.category(topic.category_id);
       const tags = topic.tags || [];
 
@@ -533,6 +537,28 @@ export default class MapPage extends Component {
         dateParts: formatDateParts(topic.location),
       };
     });
+
+    this.#addPeriodHeadings(rows);
+    return rows;
+  }
+
+  #addPeriodHeadings(rows) {
+    if (!this.args.groupedByPeriod) {
+      return;
+    }
+
+    const headings = periodHeadings(rows.map((row) => row.topic));
+    if (!headings) {
+      return;
+    }
+
+    for (const row of rows) {
+      if (row.topic.id === headings.currentId) {
+        row.heading = i18n("discourse_maps.list.heading_current");
+      } else if (row.topic.id === headings.pastId) {
+        row.heading = i18n("discourse_maps.list.heading_past");
+      }
+    }
   }
 
   // Subset of rows actually visible (scroll pagination).
@@ -748,6 +774,9 @@ export default class MapPage extends Component {
       {{! List of geolocated topics (ordered by date, scroll-paginated). }}
       <div class="discourse-maps-list">
         {{#each this.visibleRows as |row|}}
+          {{#if row.heading}}
+            <h2 class="discourse-maps-list__heading">{{row.heading}}</h2>
+          {{/if}}
           <div class="discourse-maps-list__item {{row.itemClass}} {{if row.topic.visited 'visited'}}">
             <div class="discourse-maps-list__thumbnail">
               <a aria-label={{row.topic.title}} href={{row.topic.url}} role="img">
